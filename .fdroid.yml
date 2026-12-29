@@ -1,0 +1,27 @@
+# Draft build recipe for F-Droid (copy to fdroiddata as metadata/org.sysreplace.notes.yml when submitting).
+Categories:
+  - Writing
+License: GPL-3.0-only
+AuthorName: systemreplacements
+WebSite: https://github.com/systemreplacements/Notes
+SourceCode: https://github.com/systemreplacements/Notes
+IssueTracker: https://github.com/systemreplacements/Notes/issues
+Changelog: https://github.com/systemreplacements/Notes/tree/main/fastlane/metadata/android/en-US/changelogs
+
+AutoName: Notes
+
+RepoType: git
+Repo: https://github.com/systemreplacements/Notes.git
+
+Builds:
+  - versionName: 1.2.0
+    versionCode: 3
+    commit: v1.2.0
+    subdir: app
+    gradle:
+      - fdroid
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.2.0
+CurrentVersionCode: 3

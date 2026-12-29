@@ -1,0 +1,1 @@
+Simple notes: a list and an editor, nothing else
