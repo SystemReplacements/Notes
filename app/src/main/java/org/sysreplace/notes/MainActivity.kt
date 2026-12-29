@@ -79,11 +79,8 @@ class MainActivity : SRActivity() {
     }
 }
 
-private val CHANGELOG = listOf(
-    Release("1.2.0", "Dec 2026", listOf("Settings: sort order, text size, delete confirmation, dates, theme and language", "Standard Android look with wallpaper colors")),
-    Release("1.1.0", "Dec 2026", listOf("Simpler: just a list and an editor")),
-    Release("1.0.0", "Dec 2026", listOf("First version")),
-)
+/** Empty until the first public release; entries start from then on. */
+private val CHANGELOG = emptyList<Release>()
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable

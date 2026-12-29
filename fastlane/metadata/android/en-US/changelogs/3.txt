@@ -1,2 +1,0 @@
-• Settings: sort order, text size, delete confirmation, dates, theme and language
-• Standard Android look with wallpaper colors
