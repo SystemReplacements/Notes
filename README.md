@@ -1,6 +1,6 @@
 # Notes
 
-Simple notes. Part of [System Replacements](https://github.com/systemreplacements/SystemReplacements).
+Simple notes. Part of [System Replacements](https://github.com/SystemReplacements/SystemReplacements).
 
 ## Build
 
