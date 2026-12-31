@@ -1,6 +1,5 @@
 package org.sysreplace.notes
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -18,7 +17,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.BottomAppBar
 import androidx.compose.material3.Checkbox
 import androidx.compose.ui.Alignment
@@ -30,13 +30,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -61,7 +66,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,17 +78,19 @@ import java.util.Date
 class MainActivity : SRActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val shared = intent?.takeIf { it.action == Intent.ACTION_SEND }?.getStringExtra(Intent.EXTRA_TEXT)
-        setContent { SRAppTheme { NotesApp(NoteStore(this), shared) } }
+        val store = NoteStore(this)
+        setContent { SRAppTheme { NotesApp(store) } }
     }
 }
 
 /** Empty until the first public release; entries start from then on. */
 private val CHANGELOG = emptyList<Release>()
 
+private val DATE: DateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun NotesApp(store: NoteStore, sharedText: String?) {
+private fun NotesApp(store: NoteStore) {
     var notes by remember { mutableStateOf(store.load()) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -92,13 +98,12 @@ private fun NotesApp(store: NoteStore, sharedText: String?) {
     // Ids of selected notes; non-empty means selection mode (started by holding a note).
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
     var confirmDelete by remember { mutableStateOf(false) }
-    val ctx = LocalContext.current
 
     if (settings) {
-        SettingsScreen("Notes", CHANGELOG, onBack = { settings = false }) {
-            SettingsSection("Notes") {
+        SettingsScreen("Notes", CHANGELOG, onBack = { settings = false }, dataSummary = "Deletes all your notes and settings") {
+            SettingsSection("Notes", "Sorting, text size, dates") {
                 PrefChoice("notes_sort", "edited", "Sort notes by",
-                    listOf("edited" to "Last edited", "created" to "Date created", "title" to "Title"))
+                    listOf("edited" to "Last edited", "created" to "Date created", "title" to "Title", "manual" to "Manual (drag to arrange)"))
                 PrefChoice("notes_text", "normal", "Text size", listOf("small" to "Small", "normal" to "Normal", "large" to "Large"))
                 PrefSwitch("notes_dates", true, "Show dates in the list")
                 PrefSwitch("notes_confirm_delete", true, "Ask before deleting")
@@ -112,15 +117,6 @@ private fun NotesApp(store: NoteStore, sharedText: String?) {
         store.save(notes)
     }
     fun delete(id: Long) { notes = notes.filter { it.id != id }; store.save(notes); editingId = null }
-
-    // Text shared from another app becomes a new note.
-    remember(sharedText) {
-        if (sharedText != null) {
-            val n = Note(System.currentTimeMillis(), "", sharedText, System.currentTimeMillis())
-            upsert(n); editingId = n.id
-        }
-        true
-    }
 
     val editing = notes.firstOrNull { it.id == editingId }
     if (editingId != null && editing != null) {
@@ -153,13 +149,9 @@ private fun NotesApp(store: NoteStore, sharedText: String?) {
         bottomBar = {
             if (selecting) BottomAppBar {
                 val allPinned = chosen.isNotEmpty() && chosen.all { it.pinned }
-                BarAction(Icons.Default.SelectAll, "Select all") { selected = notes.map { it.id } }
+                if (selected.size < notes.size) BarAction(Icons.Default.DoneAll, "Select all") { selected = notes.map { it.id } }
                 BarAction(if (allPinned) Icons.Outlined.PushPin else Icons.Default.PushPin, if (allPinned) "Unpin" else "Pin") {
                     notes = notes.map { if (it.id in selected) it.copy(pinned = !allPinned) else it }; store.save(notes); selected = emptyList()
-                }
-                BarAction(Icons.Default.Share, "Share") {
-                    val text = chosen.joinToString("\n\n———\n\n") { listOf(it.title, it.body).filter { t -> t.isNotBlank() }.joinToString("\n\n") }
-                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
                 }
                 BarAction(Icons.Default.Delete, "Delete") {
                     if (SRSettings.bool("notes_confirm_delete", true)) confirmDelete = true else deleteChosen()
@@ -168,7 +160,7 @@ private fun NotesApp(store: NoteStore, sharedText: String?) {
         },
         floatingActionButton = {
             if (!selecting) FloatingActionButton(onClick = {
-                val n = Note(System.currentTimeMillis(), "", "", System.currentTimeMillis())
+                val n = Note(System.currentTimeMillis(), "", "", System.currentTimeMillis(), order = (notes.minOfOrNull { it.order } ?: 0) - 1)
                 upsert(n); editingId = n.id
             }) { Icon(Icons.Default.Add, "New note") }
         },
@@ -177,18 +169,46 @@ private fun NotesApp(store: NoteStore, sharedText: String?) {
             .sortedWith(when (SRSettings.string("notes_sort", "edited")) {
                 "title" -> compareByDescending<Note> { it.pinned }.thenBy { it.title.ifBlank { it.body }.lowercase() }
                 "created" -> compareByDescending<Note> { it.pinned }.thenByDescending { it.id }
+                "manual" -> compareByDescending<Note> { it.pinned }.thenBy { it.order }.thenByDescending { it.updated }
                 else -> compareByDescending<Note> { it.pinned }.thenByDescending { it.updated }
             })
-        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
+        val manual = SRSettings.string("notes_sort", "edited") == "manual" && query.isBlank() && !selecting
+        // Manual order: drag a note by its handle; it swaps places with the note it passes.
+        val listState = rememberLazyListState()
+        var dragId by remember { mutableStateOf<Long?>(null) }
+        var dragOffset by remember { mutableFloatStateOf(0f) }
+        var order by remember { mutableStateOf<List<Long>?>(null) }
+        val list = order?.let { ids -> ids.mapNotNull { id -> shown.firstOrNull { it.id == id } } } ?: shown
+        fun dragBy(dy: Float) {
+            val ids = (order ?: shown.map { it.id }).toMutableList()
+            val id = dragId ?: return
+            dragOffset += dy
+            val info = listState.layoutInfo.visibleItemsInfo
+            val me = info.firstOrNull { it.key == id } ?: return
+            val center = me.offset + me.size / 2 + dragOffset
+            val other = info.firstOrNull { it.key != id && it.key is Long && center.toInt() in it.offset until it.offset + it.size } ?: return
+            val a = ids.indexOf(id); val b = ids.indexOf(other.key as Long)
+            val pa = notes.first { it.id == id }.pinned; val pb = notes.first { it.id == other.key }.pinned
+            if (a < 0 || b < 0 || pa != pb) return
+            ids.removeAt(a); ids.add(b, id); order = ids
+            dragOffset -= (other.offset - me.offset)
+        }
+        fun dropDrag() {
+            order?.let { ids -> notes = notes.map { n -> val i = ids.indexOf(n.id); if (i >= 0) n.copy(order = i.toLong()) else n }; store.save(notes) }
+            dragId = null; dragOffset = 0f; order = null
+        }
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), state = listState) {
             if (shown.isEmpty()) item {
-                Text(if (notes.isEmpty()) "No notes yet. Tap + to write one." else "No matches.",
+                Text(if (notes.isEmpty()) "No notes yet." else "No matches.",
                     Modifier.padding(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(shown, key = { it.id }) { n ->
+            items(list, key = { it.id }) { n ->
                 val isSel = n.id in selected
                 fun toggle() { selected = if (isSel) selected - n.id else selected + n.id }
+                val dragging = dragId == n.id
                 Card(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).combinedClickable(
+                    Modifier.fillMaxWidth().zIndex(if (dragging) 1f else 0f).graphicsLayer { if (dragging) translationY = dragOffset }
+                        .padding(horizontal = 16.dp, vertical = 5.dp).combinedClickable(
                         onClick = { if (selecting) toggle() else editingId = n.id },
                         onLongClick = { toggle() },
                     ),
@@ -203,10 +223,14 @@ private fun NotesApp(store: NoteStore, sharedText: String?) {
                         }
                         if (n.body.isNotBlank()) Text(n.body, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (SRSettings.bool("notes_dates", true)) Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(n.updated)),
+                        if (SRSettings.bool("notes_dates", true)) Text(DATE.format(Date(n.updated)),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                     }
                     if (n.pinned) Icon(Icons.Default.PushPin, "Pinned", Modifier.padding(end = 14.dp).width(18.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (manual) Icon(Icons.Default.DragHandle, "Drag to move", tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 12.dp).pointerInput(n.id) {
+                            detectDragGestures(onDragStart = { dragId = n.id; dragOffset = 0f }, onDragEnd = { dropDrag() }, onDragCancel = { dropDrag() }) { c, d -> c.consume(); dragBy(d.y) }
+                        })
                   }
                 }
             }
@@ -226,7 +250,6 @@ private fun androidx.compose.foundation.layout.RowScope.BarAction(icon: androidx
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Editor(note: Note, onSave: (Note) -> Unit, onDelete: () -> Unit, onBack: () -> Unit) {
-    val ctx = LocalContext.current
     var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
     var body by rememberSaveable(note.id) { mutableStateOf(note.body) }
     var confirm by remember { mutableStateOf(false) }
@@ -243,10 +266,6 @@ private fun Editor(note: Note, onSave: (Note) -> Unit, onDelete: () -> Unit, onB
             title = {},
             navigationIcon = { IconButton(onClick = { save(); onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             actions = {
-                IconButton(onClick = {
-                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, listOf(title, body).filter { it.isNotBlank() }.joinToString("\n\n"))
-                    ctx.startActivity(Intent.createChooser(send, null))
-                }) { Icon(Icons.Default.Share, "Share") }
                 IconButton(onClick = { if (SRSettings.bool("notes_confirm_delete", true)) confirm = true else onDelete() }) { Icon(Icons.Default.Delete, "Delete") }
             },
         )
