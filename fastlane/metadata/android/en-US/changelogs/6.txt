@@ -1,0 +1,5 @@
+1.0.2 · 31 Dec 2026
+• Safer saving: a crash or dead battery while saving can no longer wipe your notes
+• Very long notes no longer crash the app when you switch away
+• Notes stay out of cloud backups (they still move to a new phone in a direct transfer)
+• Changing the app language no longer leaves a blank settings page

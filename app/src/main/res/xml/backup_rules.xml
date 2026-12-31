@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: no backups of the notes (cloud backup and phone-to-phone copy can't be told apart there). -->
+<full-backup-content>
+    <exclude domain="file" path="." />
+</full-backup-content>

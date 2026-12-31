@@ -78,7 +78,7 @@ import java.util.Date
 class MainActivity : SRActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val store = NoteStore(this)
+        val store = NoteStore.get(this)
         setContent { SRAppTheme { NotesApp(store) } }
     }
 }
@@ -250,8 +250,9 @@ private fun androidx.compose.foundation.layout.RowScope.BarAction(icon: androidx
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Editor(note: Note, onSave: (Note) -> Unit, onDelete: () -> Unit, onBack: () -> Unit) {
-    var title by rememberSaveable(note.id) { mutableStateOf(note.title) }
-    var body by rememberSaveable(note.id) { mutableStateOf(note.body) }
+    // Not saveable: a long pasted note would overflow Android's saved state. Every keystroke is saved to the note anyway.
+    var title by remember(note.id) { mutableStateOf(note.title) }
+    var body by remember(note.id) { mutableStateOf(note.body) }
     var confirm by remember { mutableStateOf(false) }
     fun save(pinned: Boolean = note.pinned) {
         if (title != note.title || body != note.body || pinned != note.pinned) onSave(note.copy(title = title, body = body, pinned = pinned, updated = System.currentTimeMillis()))
