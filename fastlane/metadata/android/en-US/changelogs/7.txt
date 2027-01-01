@@ -1,0 +1,8 @@
+1.0.3 · 1 Jan 2027
+• New organized style: notebooks, tags, a trash, and search through everything
+• Formatting: headings, bold, italic, crossed out, highlight, lists, quotes and dividing lines
+• Checklists you can tick off right in the note, with progress shown in the list
+• Add files and photos to notes, or take a photo straight into a note
+• Templates for to-do lists, meetings, shopping, journal, projects, week plans and recipes
+• Undo and redo while writing
+• Settings › Notes › Style switches back to the simple original look at any time

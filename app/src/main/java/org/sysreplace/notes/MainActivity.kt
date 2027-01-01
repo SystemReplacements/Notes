@@ -79,8 +79,32 @@ class MainActivity : SRActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val store = NoteStore.get(this)
-        setContent { SRAppTheme { NotesApp(store) } }
+        setContent { SRAppTheme { Root(store) } }
     }
+}
+
+/** Organized (notebooks, tags, formatting, files) or simple (the original one list); both use the same notes. */
+@Composable
+private fun Root(store: NoteStore) {
+    var settings by rememberSaveable { mutableStateOf(false) }
+    if (settings) {
+        BackHandler { settings = false }
+        SettingsScreen("Notes", CHANGELOG, onBack = { settings = false }, dataSummary = "Deletes all your notes, notebooks, files and settings") {
+            SettingsSection("Notes", "Style, sorting, text size, dates") {
+                PrefChoice("notes_style", "full", "Style", listOf(
+                    "full" to "Organized: notebooks, tags, formatting, checklists, files",
+                    "simple" to "Simple: the original one list of notes"))
+                PrefChoice("notes_sort", "edited", "Sort notes by",
+                    listOf("edited" to "Last edited", "created" to "Date created", "title" to "Title", "manual" to "Manual (drag to arrange, simple style)"))
+                PrefChoice("notes_text", "normal", "Text size", listOf("small" to "Small", "normal" to "Normal", "large" to "Large"))
+                PrefSwitch("notes_dates", true, "Show dates in the list")
+                PrefSwitch("notes_confirm_delete", true, "Ask before deleting", "Simple style; the organized style moves notes to the trash instead")
+            }
+        }
+        return
+    }
+    if (SRSettings.string("notes_style", "full") == "full") FullNotes(store) { settings = true }
+    else NotesApp(store) { settings = true }
 }
 
 /** Empty until the first public release; entries start from then on. */
@@ -90,38 +114,24 @@ private val DATE: DateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM,
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun NotesApp(store: NoteStore) {
+private fun NotesApp(store: NoteStore, onSettings: () -> Unit) {
     var notes by remember { mutableStateOf(store.load()) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
-    var settings by rememberSaveable { mutableStateOf(false) }
     // Ids of selected notes; non-empty means selection mode (started by holding a note).
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
     var confirmDelete by remember { mutableStateOf(false) }
-
-    if (settings) {
-        SettingsScreen("Notes", CHANGELOG, onBack = { settings = false }, dataSummary = "Deletes all your notes and settings") {
-            SettingsSection("Notes", "Sorting, text size, dates") {
-                PrefChoice("notes_sort", "edited", "Sort notes by",
-                    listOf("edited" to "Last edited", "created" to "Date created", "title" to "Title", "manual" to "Manual (drag to arrange)"))
-                PrefChoice("notes_text", "normal", "Text size", listOf("small" to "Small", "normal" to "Normal", "large" to "Large"))
-                PrefSwitch("notes_dates", true, "Show dates in the list")
-                PrefSwitch("notes_confirm_delete", true, "Ask before deleting")
-            }
-        }
-        return
-    }
 
     fun upsert(n: Note) {
         notes = (notes.filter { it.id != n.id } + n)
         store.save(notes)
     }
-    fun delete(id: Long) { notes = notes.filter { it.id != id }; store.save(notes); editingId = null }
+    fun delete(id: Long) { notes = notes.filter { it.id != id }; store.save(notes); store.dropFiles(listOf(id)); editingId = null }
 
     val editing = notes.firstOrNull { it.id == editingId }
     if (editingId != null && editing != null) {
         Editor(editing, onSave = ::upsert, onDelete = { delete(editing.id) }, onBack = {
-            if (editing.title.isBlank() && editing.body.isBlank()) delete(editing.id) else editingId = null
+            if (editing.title.isBlank() && editing.body.isBlank() && editing.files.isEmpty()) delete(editing.id) else editingId = null
         })
         return
     }
@@ -129,7 +139,9 @@ private fun NotesApp(store: NoteStore) {
     val selecting = selected.isNotEmpty()
     BackHandler(selecting) { selected = emptyList() }
     val chosen = notes.filter { it.id in selected }
-    fun deleteChosen() { notes = notes.filter { it.id !in selected }; store.save(notes); selected = emptyList() }
+    fun deleteChosen() { notes = notes.filter { it.id !in selected }; store.save(notes); store.dropFiles(selected); selected = emptyList() }
+    // Notes in the organized style's trash stay out of this list.
+    val visible = notes.filter { it.trashed == 0L }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text(if (chosen.size == 1) "Delete this note?" else "Delete ${chosen.size} notes?") },
@@ -143,13 +155,13 @@ private fun NotesApp(store: NoteStore) {
                 title = { Text("${selected.size} selected") },
                 navigationIcon = { IconButton(onClick = { selected = emptyList() }) { Icon(Icons.Default.Close, "Cancel selection") } },
             ) else TopAppBar(title = { Text("Notes") }, actions = {
-                IconButton(onClick = { settings = true }) { Icon(Icons.Outlined.Settings, "Settings") }
+                IconButton(onClick = onSettings) { Icon(Icons.Outlined.Settings, "Settings") }
             })
         },
         bottomBar = {
             if (selecting) BottomAppBar {
                 val allPinned = chosen.isNotEmpty() && chosen.all { it.pinned }
-                if (selected.size < notes.size) BarAction(Icons.Default.DoneAll, "Select all") { selected = notes.map { it.id } }
+                if (selected.size < visible.size) BarAction(Icons.Default.DoneAll, "Select all") { selected = visible.map { it.id } }
                 BarAction(if (allPinned) Icons.Outlined.PushPin else Icons.Default.PushPin, if (allPinned) "Unpin" else "Pin") {
                     notes = notes.map { if (it.id in selected) it.copy(pinned = !allPinned) else it }; store.save(notes); selected = emptyList()
                 }
@@ -165,7 +177,7 @@ private fun NotesApp(store: NoteStore) {
             }) { Icon(Icons.Default.Add, "New note") }
         },
     ) { pad ->
-        val shown = notes.filter { query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true) }
+        val shown = visible.filter { query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true) }
             .sortedWith(when (SRSettings.string("notes_sort", "edited")) {
                 "title" -> compareByDescending<Note> { it.pinned }.thenBy { it.title.ifBlank { it.body }.lowercase() }
                 "created" -> compareByDescending<Note> { it.pinned }.thenByDescending { it.id }
@@ -199,7 +211,7 @@ private fun NotesApp(store: NoteStore) {
         }
         LazyColumn(Modifier.padding(pad).fillMaxSize(), state = listState) {
             if (shown.isEmpty()) item {
-                Text(if (notes.isEmpty()) "No notes yet." else "No matches.",
+                Text(if (visible.isEmpty()) "No notes yet." else "No matches.",
                     Modifier.padding(32.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             items(list, key = { it.id }) { n ->
