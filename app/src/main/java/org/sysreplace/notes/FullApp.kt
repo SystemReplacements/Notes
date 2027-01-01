@@ -89,6 +89,8 @@ fun FullNotes(store: NoteStore, onSettings: () -> Unit) {
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     // The note just made with + or a template: it opens ready to type.
     var freshId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // A note made with "Drawing" in the templates opens straight on the drawing.
+    var drawFirst by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf(listOf<Long>()) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -119,13 +121,14 @@ fun FullNotes(store: NoteStore, onSettings: () -> Unit) {
     val editing = notes.firstOrNull { it.id == editingId }
     if (editingId != null && editing != null) {
         NoteScreen(store, editing, books, notes.flatMap { it.tags }.distinct().sorted(), fresh = editing.id == freshId,
+            startDrawing = drawFirst && editing.id == freshId,
             onSave = ::upsert,
             onNewBook = { name -> Notebook(System.currentTimeMillis(), name).also { commit(b = books + it) } },
             onTrash = { trash(listOf(editing.id)); editingId = null; Toast.makeText(ctx, "Moved to the trash", Toast.LENGTH_SHORT).show() },
             onBack = {
                 val e = notes.firstOrNull { it.id == editingId }
                 if (e != null && e.title.isBlank() && e.body.isBlank() && e.files.isEmpty()) deleteForever(listOf(e.id))
-                editingId = null; freshId = null
+                editingId = null; freshId = null; drawFirst = false
             })
         return
     }
@@ -288,7 +291,7 @@ fun FullNotes(store: NoteStore, onSettings: () -> Unit) {
             dialog = null
             if (id != null) { commit(notes.map { if (it.id in selected) it.copy(notebook = id) else it }); selected = emptyList() }
         }
-        "template" -> TemplatePicker { t -> dialog = null; if (t != null) newNote(t.first, t.second) }
+        "template" -> TemplatePicker(onDrawing = { dialog = null; drawFirst = true; newNote() }) { t -> dialog = null; if (t != null) newNote(t.first, t.second) }
         "forever" -> Confirm(if (chosen.size == 1) "Delete this note for good?" else "Delete ${chosen.size} notes for good?",
             "This can't be undone.", "Delete") { ok -> dialog = null; if (ok) { deleteForever(selected); selected = emptyList() } }
         "empty" -> Confirm("Empty the trash?", "${shown.size} notes will be deleted for good.", "Empty") { ok ->
@@ -408,7 +411,7 @@ private fun ListRow(icon: ImageVector, text: String, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun NoteScreen(
-    store: NoteStore, note: Note, books: List<Notebook>, allTags: List<String>, fresh: Boolean,
+    store: NoteStore, note: Note, books: List<Notebook>, allTags: List<String>, fresh: Boolean, startDrawing: Boolean,
     onSave: (Note) -> Unit, onNewBook: (String) -> Notebook, onTrash: () -> Unit, onBack: () -> Unit,
 ) {
     val ctx = LocalContext.current
@@ -471,6 +474,30 @@ private fun NoteScreen(
         try { takePhoto.launch(uri) } catch (e: ActivityNotFoundException) { Toast.makeText(ctx, "No camera app found", Toast.LENGTH_SHORT).show() }
     }
 
+    // Drawings: "new", or the file of the drawing being changed; saveable, so turning the phone keeps it open.
+    var drawing by rememberSaveable(note.id) { mutableStateOf(if (startDrawing) "new" else null) }
+    fun saveDrawing(sketch: Sketch) {
+        val target = drawing ?: return
+        val existing = latest.files.firstOrNull { it.file == target }
+        if (existing == null && sketch.strokes.isEmpty()) return
+        val a = existing ?: store.newDrawing(note.id, "Drawing ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date())}.png")
+        runCatching { Sketches.write(store.strokesOf(note.id, a), sketch) }
+            .onFailure { Toast.makeText(ctx, "The drawing couldn't be saved", Toast.LENGTH_SHORT).show(); return }
+        if (existing == null) { drawing = a.file; save(latest.copy(files = latest.files + a)) }
+        val png = store.fileOf(note.id, a)
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        // The picture is made in the background; the note is saved again after, so it shows the new one.
+        Sketches.io.execute {
+            runCatching { Sketches.writePng(png, sketch) }
+            main.post { save(latest.copy()) }
+        }
+    }
+    drawing?.let { target ->
+        val initial = remember(note.id) { note.files.firstOrNull { it.file == target }?.let { Sketches.read(store.strokesOf(note.id, it)) } }
+        DrawScreen(initial, onSave = ::saveDrawing, onClose = { drawing = null })
+        return
+    }
+
     Scaffold(topBar = {
         TopAppBar(
             title = {},
@@ -497,6 +524,7 @@ private fun NoteScreen(
                         DropdownMenuItem({ Text("Tags") }, { menu = false; picker = "tags" }, leadingIcon = { Icon(Icons.Outlined.Tag, null) })
                         DropdownMenuItem({ Text("Add files") }, { menu = false; pickFiles.launch(arrayOf("*/*")) }, leadingIcon = { Icon(Icons.Outlined.AttachFile, null) })
                         DropdownMenuItem({ Text("Take a photo") }, { menu = false; camera() }, leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) })
+                        DropdownMenuItem({ Text("Add a drawing") }, { menu = false; drawing = "new" }, leadingIcon = { Icon(Icons.Outlined.Draw, null) })
                         DropdownMenuItem({ Text("Note info") }, { menu = false; picker = "info" }, leadingIcon = { Icon(Icons.Outlined.Info, null) })
                         DropdownMenuItem({ Text("Move to the trash") }, { menu = false; onTrash() }, leadingIcon = { Icon(Icons.Outlined.Delete, null) })
                     }
@@ -539,7 +567,7 @@ private fun NoteScreen(
                         onToggle = { i -> val t = toggleTodo(value.text, i); setBody(value.copy(text = t)) },
                         onEditAt = { offset -> value = value.copy(selection = TextRange(offset.coerceIn(0, value.text.length))); editing = true })
                 }
-                if (note.files.isNotEmpty()) Attachments(store, note, editing) { a ->
+                if (note.files.isNotEmpty()) Attachments(store, note, editing, onDraw = { drawing = it.file }) { a ->
                     store.detach(note.id, a); save(latest.copy(files = latest.files - a))
                 }
                 Spacer(Modifier.height(80.dp))
@@ -549,7 +577,8 @@ private fun NoteScreen(
                 onLine = { setBody(value.toggleLine(it)) },
                 onRule = { setBody(value.insertRule()) },
                 onFiles = { pickFiles.launch(arrayOf("*/*")) },
-                onCamera = ::camera)
+                onCamera = ::camera,
+                onDraw = { drawing = "new" })
         }
     }
 
@@ -608,7 +637,7 @@ private fun Reader(body: String, highlight: Color, onToggle: (Int) -> Unit, onEd
 
 /** The formatting buttons above the keyboard. */
 @Composable
-private fun Toolbar(onInline: (String) -> Unit, onLine: (Kind) -> Unit, onRule: () -> Unit, onFiles: () -> Unit, onCamera: () -> Unit) {
+private fun Toolbar(onInline: (String) -> Unit, onLine: (Kind) -> Unit, onRule: () -> Unit, onFiles: () -> Unit, onCamera: () -> Unit, onDraw: () -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -625,6 +654,7 @@ private fun Toolbar(onInline: (String) -> Unit, onLine: (Kind) -> Unit, onRule: 
             Tool(Icons.Outlined.HorizontalRule, "Dividing line", onRule)
             Tool(Icons.Outlined.AttachFile, "Add files", onFiles)
             Tool(Icons.Outlined.PhotoCamera, "Take a photo", onCamera)
+            Tool(Icons.Outlined.Draw, "Draw", onDraw)
         }
     }
 }
@@ -644,7 +674,7 @@ private fun Pill(icon: ImageVector?, text: String, onClick: () -> Unit) {
 
 /** Photos shown large, other files as rows; tapping opens them in a viewer app. */
 @Composable
-private fun Attachments(store: NoteStore, note: Note, editing: Boolean, onRemove: (Attachment) -> Unit) {
+private fun Attachments(store: NoteStore, note: Note, editing: Boolean, onDraw: (Attachment) -> Unit, onRemove: (Attachment) -> Unit) {
     val ctx = LocalContext.current
     var removing by remember { mutableStateOf<Attachment?>(null) }
     Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -653,9 +683,15 @@ private fun Attachments(store: NoteStore, note: Note, editing: Boolean, onRemove
             Box {
                 if (a.isImage) {
                     val img = rememberImage(f, 1280)
-                    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 420.dp).clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { open(ctx, f, a) }) {
-                        img?.let { Image(it, a.name, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth) }
+                    // A drawing opens to be changed; a photo in a viewer app.
+                    val sketch = remember(a.file) { store.isDrawing(note.id, a) }
+                    // The whole picture, however tall: a tall one is narrower rather than cut off.
+                    Box(Modifier.fillMaxWidth().heightIn(min = 120.dp).clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh).clickable { if (sketch) onDraw(a) else open(ctx, f, a) },
+                        contentAlignment = Alignment.Center) {
+                        img?.let { Image(it, a.name, Modifier.fillMaxWidth().heightIn(max = 560.dp), contentScale = ContentScale.Fit) }
+                        if (sketch) Icon(Icons.Outlined.Draw, "Change the drawing", Modifier.align(Alignment.BottomEnd).padding(8.dp)
+                            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), CircleShape).padding(8.dp).size(18.dp))
                     }
                 } else {
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -708,7 +744,7 @@ private fun NameDialog(title: String, initial: String, action: String, onDone: (
 }
 
 @Composable
-private fun Confirm(title: String, text: String, action: String, onDone: (Boolean) -> Unit) = AlertDialog(
+internal fun Confirm(title: String, text: String, action: String, onDone: (Boolean) -> Unit) = AlertDialog(
     onDismissRequest = { onDone(false) }, title = { Text(title) }, text = { Text(text) },
     confirmButton = { TextButton(onClick = { onDone(true) }) { Text(action, color = MaterialTheme.colorScheme.error) } },
     dismissButton = { TextButton(onClick = { onDone(false) }) { Text("Cancel") } })
@@ -782,10 +818,11 @@ private fun templates(): List<Triple<ImageVector, String, Pair<String, String>>>
 }
 
 @Composable
-private fun TemplatePicker(onDone: (Pair<String, String>?) -> Unit) {
+private fun TemplatePicker(onDrawing: () -> Unit, onDone: (Pair<String, String>?) -> Unit) {
     AlertDialog(onDismissRequest = { onDone(null) }, title = { Text("New from a template") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                ListRow(Icons.Outlined.Draw, "Drawing") { onDrawing() }
                 templates().forEach { (icon, name, content) -> ListRow(icon, name) { onDone(content) } }
             }
         },
@@ -820,6 +857,7 @@ private object Images {
 
 @Composable
 private fun rememberImage(f: File, maxPx: Int): ImageBitmap? {
-    val img by produceState<ImageBitmap?>(null, f.path, maxPx) { value = withContext(Dispatchers.IO) { Images.load(f, maxPx) } }
+    // Keyed on the file's time too: a changed drawing shows its new picture.
+    val img by produceState<ImageBitmap?>(null, f.path, maxPx, f.lastModified()) { value = withContext(Dispatchers.IO) { Images.load(f, maxPx) } }
     return img
 }

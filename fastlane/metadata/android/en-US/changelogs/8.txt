@@ -1,0 +1,6 @@
+1.0.4 · 1 Jan 2027
+• Drawings: draw in a note with a pen, highlighter, eraser, lines, rectangles and circles, in 12 colors and any size
+• Plain, lined, squared or dotted paper; undo, redo and clear the page; two fingers zoom and move the page
+• A drawing is saved in the note as a picture; tap it to keep drawing on it later
+• New "Drawing" entry in the templates starts a note straight on a drawing
+• Tall pictures in notes are shown whole instead of cut off

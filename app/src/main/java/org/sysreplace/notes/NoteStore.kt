@@ -134,9 +134,19 @@ class NoteStore private constructor(context: Context) {
 
     fun detach(noteId: Long, a: Attachment) {
         val f = fileOf(noteId, a)
-        f.delete()
-        // Its own <time> folder goes with it (files from before had none).
-        f.parentFile?.takeIf { it != folder(noteId) && it.list().isNullOrEmpty() }?.delete()
+        // Its own <time> folder goes with it, a drawing's strokes included (files from before had no folder).
+        val own = f.parentFile?.takeIf { it != folder(noteId) }
+        if (own != null) own.deleteRecursively() else f.delete()
+    }
+
+    /** A drawing keeps its strokes next to its picture, so it can be changed later. */
+    fun strokesOf(noteId: Long, a: Attachment) = File(fileOf(noteId, a).parentFile, "drawing.json")
+    fun isDrawing(noteId: Long, a: Attachment) = a.file.endsWith("/drawing.png") && strokesOf(noteId, a).exists()
+
+    /** A place for a new drawing in the note's folder: <time>/drawing.png. */
+    fun newDrawing(noteId: Long, name: String): Attachment {
+        val sub = File(folder(noteId), System.currentTimeMillis().toString()).apply { mkdirs() }
+        return Attachment("${sub.name}/drawing.png", name, "image/png")
     }
 
     /** Removes the files of notes deleted for good. */
